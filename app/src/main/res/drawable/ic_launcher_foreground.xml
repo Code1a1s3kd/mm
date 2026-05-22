@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    
+    <!-- Outer glossy glow circle ring -->
+    <path
+        android:pathData="M54,24A30,30 0,1 0,84,54A30,30 0,0 0,54,24Z"
+        android:strokeWidth="2"
+        android:strokeColor="#FFD0BCFF" />
+
+    <!-- A beautiful stylized play-button combined with a music note -->
+    <!-- Play shape triangle: vertices at roughly (45, 36) -> (71, 54) -> (45, 72) -->
+    <path
+        android:pathData="M45,36 L71,54 L45,72 Z"
+        android:strokeWidth="2"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="45"
+                android:startY="36"
+                android:endX="71"
+                android:endY="72"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#EC4899"/> <!-- Pink500 -->
+                <item android:offset="1.0" android:color="#A855F7"/> <!-- Purple500 -->
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="45"
+                android:startY="36"
+                android:endX="71"
+                android:endY="72"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFF"/>
+                <item android:offset="1.0" android:color="#EC4899"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized floating music note on the side -->
+    <path
+        android:pathData="M72,32 L72,42 C72,44.2 70.2,46 68,46 C65.8,46 64,44.2 64,42 C64,39.8 65.8,38 68,38 C69.1,38 70,38.4 70,39 L70,33 L76,31"
+        android:fillColor="#FFFFFF"
+        android:strokeWidth="1.2"
+        android:strokeColor="#A855F7" />
+</vector>

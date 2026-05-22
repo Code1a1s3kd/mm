@@ -1,0 +1,6 @@
+{
+  "name": "Remix: أنغام اليوتيوب",
+  "description": "تطبيق لتشغيل صوتيات اليوتيوب في الخلفية من خلال واجهة مشغل موسيقى (Music Player) زجاجية عصرية ومصقولة بالكامل.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
