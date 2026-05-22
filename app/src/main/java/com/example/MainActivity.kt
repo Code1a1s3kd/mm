@@ -1,9 +1,11 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -87,7 +89,9 @@ class PlayerViewModel(application: android.app.Application) : androidx.lifecycle
     val trackAuthor = MutableStateFlow("ريمكس لوفاي")
     
     // Commands to trigger Javascript executions
-    val seekSeconds = MutableStateFlow<Double?>(null)
+    data class SeekCommand(val seconds: Double, val id: Long = System.currentTimeMillis())
+    val seekCommand = MutableStateFlow<SeekCommand?>(null)
+    
     val volume = MutableStateFlow(100f) // 0 to 100
     val isMuted = MutableStateFlow(false)
     val savedVolume = MutableStateFlow(100f)
@@ -272,6 +276,32 @@ class MainActivity : ComponentActivity() {
     private var mediaSession: MediaSession? = null
     private var playerViewModel: PlayerViewModel? = null
 
+    private fun startAudioForegroundService() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+        }
+        val intent = Intent(this, AudioService::class.java)
+        intent.putExtra("session_token", mediaSession?.sessionToken)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    private val controlReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val action = intent?.getStringExtra("action")
+            when(action) {
+                "action_play_pause" -> playerViewModel?.togglePlay()
+                "action_next" -> playerViewModel?.playNext()
+                "action_prev" -> playerViewModel?.playPrevious()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -281,6 +311,13 @@ class MainActivity : ComponentActivity() {
 
         // Initialize Android Native MediaSession
         setupMediaSession()
+
+        // Register Receiver for playback controls
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(controlReceiver, android.content.IntentFilter("audio_control_action"), RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(controlReceiver, android.content.IntentFilter("audio_control_action"))
+        }
 
         setContent {
             MyApplicationTheme {
@@ -324,7 +361,7 @@ class MainActivity : ComponentActivity() {
                     val duration by viewModel.duration.collectAsStateWithLifecycle()
                     val trackTitle by viewModel.trackTitle.collectAsStateWithLifecycle()
                     val trackAuthor by viewModel.trackAuthor.collectAsStateWithLifecycle()
-                    val seekSeconds by viewModel.seekSeconds.collectAsStateWithLifecycle()
+                    val seekCommand by viewModel.seekCommand.collectAsStateWithLifecycle()
                     val volume by viewModel.volume.collectAsStateWithLifecycle()
                     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
                     val isLooping by viewModel.isLooping.collectAsStateWithLifecycle()
@@ -340,6 +377,9 @@ class MainActivity : ComponentActivity() {
                     }
 
                     LaunchedEffect(isPlaying, currentTime) {
+                        if (isPlaying && currentTime < 2.0) {
+                            startAudioForegroundService()
+                        }
                         updatePlaybackState(isPlaying, currentTime)
                     }
 
@@ -348,14 +388,11 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .background(Color(0xFF0F172A))
                     ) {
-                        // Dynamic orbiting glowing colorful background grids (Cosmic Theme)
-                        MeshBackground(isAudioOnly = isAudioOnlyMode)
-
-                        // Embedded, completely hidden active WebView player
+                        // Embedded active WebView player placed at bottom of z-stack
                         YouTubeHiddenPlayer(
                             videoId = videoId,
                             isPlaying = isPlaying,
-                            seekSeconds = seekSeconds,
+                            seekCommand = seekCommand,
                             volume = volume,
                             isLooping = isLooping,
                             onProgress = { cur, dur ->
@@ -377,7 +414,7 @@ class MainActivity : ComponentActivity() {
                                 } else if (state == 0) { // ended
                                     if (isLooping) {
                                         // Seek to 0 and play again
-                                        viewModel.seekSeconds.value = 0.0
+                                        viewModel.seekCommand.value = PlayerViewModel.SeekCommand(0.0)
                                     } else {
                                         viewModel.isPlaying.value = false
                                         viewModel.playNext()
@@ -388,6 +425,9 @@ class MainActivity : ComponentActivity() {
                                 webView = wv
                             }
                         )
+
+                        // Dynamic orbiting glowing colorful background grids (Cosmic Theme)
+                        MeshBackground(isAudioOnly = isAudioOnlyMode)
 
                         // Glassmorphic Screen Content wrapped in Scaffold
                         Scaffold(
@@ -429,7 +469,7 @@ class MainActivity : ComponentActivity() {
                                     onSeek = { percentage ->
                                         val targetSeconds = percentage * duration
                                         viewModel.currentTime.value = targetSeconds
-                                        viewModel.seekSeconds.value = targetSeconds
+                                        viewModel.seekCommand.value = PlayerViewModel.SeekCommand(targetSeconds)
                                     },
                                     onSkipNext = { viewModel.playNext() },
                                     onSkipPrevious = { viewModel.playPrevious() },
@@ -458,23 +498,13 @@ class MainActivity : ComponentActivity() {
                                     onTrackRemove = { viewModel.removeTrackFromPlaylist(it) }
                                 )
 
-                                // 3. Recommendations Row & Smart URL Input Card at the bottom
+                                // 3. Smart URL Input Card at the bottom
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 24.dp, bottom = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    PresetsSection(
-                                        presets = viewModel.presets,
-                                        currentVideoId = videoId,
-                                        onPresetClick = { track ->
-                                            viewModel.playTrack(track.id, track.title, track.author)
-                                        }
-                                    )
-
-                                    Spacer(modifier = Modifier.height(20.dp))
-
                                     InputSection(
                                         searchInput = searchInput,
                                         onSearchValueChange = { viewModel.searchInput.value = it },
@@ -542,7 +572,7 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         val seconds = pos / 1000.0
                         playerViewModel?.currentTime?.value = seconds
-                        playerViewModel?.seekSeconds?.value = seconds
+                        playerViewModel?.seekCommand?.value = PlayerViewModel.SeekCommand(seconds)
                     }
                 }
             })
@@ -580,6 +610,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopService(Intent(this, AudioService::class.java))
+        unregisterReceiver(controlReceiver)
         mediaSession?.release()
         webView?.destroy()
         super.onDestroy()
@@ -1047,115 +1079,7 @@ fun GlassPlayerCard(
     }
 }
 
-@Composable
-fun PresetsSection(
-    presets: List<PresetTrack>,
-    currentVideoId: String,
-    onPresetClick: (PresetTrack) -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.Start
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = Color(0xFFF472B6),
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "مقتراحات استماع مميزة (Lo-Fi)",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        
-        Spacer(modifier = Modifier.height(12.dp))
 
-        // Horizontally scrolling presets
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(presets) { track ->
-                val isActive = track.id == currentVideoId
-                
-                Box(
-                    modifier = Modifier
-                        .width(160.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (isActive) Color(0x3BEC4899) else Color(0x1AFFFFFF)
-                        )
-                        .border(
-                            1.dp,
-                            if (isActive) Color(0xFFEC4899) else Color(0x1FFFFFFF),
-                            RoundedCornerShape(20.dp)
-                        )
-                        .clickable { onPresetClick(track) }
-                        .padding(12.dp)
-                ) {
-                    Column {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(80.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.Black)
-                        ) {
-                            AsyncImage(
-                                model = "https://img.youtube.com/vi/${track.id}/hqdefault.jpg",
-                                contentDescription = track.title,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            
-                            if (isActive) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color(0x66000000)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.VolumeUp,
-                                        contentDescription = "تعمل حالياً",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = track.title,
-                            color = if (isActive) Color.White else Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        
-                        Text(
-                            text = track.author,
-                            color = Color(0xFF64748B),
-                            fontSize = 10.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun InputSection(
@@ -1174,14 +1098,24 @@ fun InputSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Link,
-                contentDescription = null,
-                tint = Color(0xFFA855F7),
-                modifier = Modifier
-                    .padding(start = 12.dp, end = 8.dp)
-                    .size(24.dp)
-            )
+            val clipboard = LocalClipboardManager.current
+            
+            IconButton(
+                onClick = {
+                    val pastedText = clipboard.getText()?.text
+                    if (!pastedText.isNullOrBlank()) {
+                        onSearchValueChange(pastedText)
+                    }
+                },
+                modifier = Modifier.padding(start = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Link,
+                    contentDescription = "لصق من الحافظة",
+                    tint = Color(0xFFA855F7),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
 
             // Input field
             OutlinedTextField(
@@ -1727,7 +1661,7 @@ fun PlaylistsSection(
 fun YouTubeHiddenPlayer(
     videoId: String,
     isPlaying: Boolean,
-    seekSeconds: Double?,
+    seekCommand: PlayerViewModel.SeekCommand?,
     volume: Float,
     isLooping: Boolean,
     onProgress: (Double, Double) -> Unit,
@@ -1755,9 +1689,9 @@ fun YouTubeHiddenPlayer(
         wvInstance?.evaluateJavascript("setVolume(${volume.toInt()});", null)
     }
 
-    LaunchedEffect(seekSeconds) {
-        seekSeconds?.let {
-            wvInstance?.evaluateJavascript("seekTo($it);", null)
+    LaunchedEffect(seekCommand) {
+        seekCommand?.let {
+            wvInstance?.evaluateJavascript("seekTo(${it.seconds});", null)
         }
     }
 
@@ -1935,7 +1869,7 @@ fun YouTubeHiddenPlayer(
             }
         },
         modifier = Modifier
-            .size(1.dp)
-            .alpha(0f)
+            .fillMaxSize()
+            .alpha(0.01f) // Near invisible but mathematically non-zero for Chromium heuristics
     )
 }
