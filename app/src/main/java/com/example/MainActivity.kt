@@ -277,11 +277,6 @@ class MainActivity : ComponentActivity() {
     private var playerViewModel: PlayerViewModel? = null
 
     private fun startAudioForegroundService() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
-            }
-        }
         val intent = Intent(this, AudioService::class.java)
         intent.putExtra("session_token", mediaSession?.sessionToken)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -305,6 +300,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+        }
 
         // Set system media volume control stream to MUSIC by default
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
@@ -376,10 +377,13 @@ class MainActivity : ComponentActivity() {
                         updateMediaMetadata(trackTitle, trackAuthor, videoId)
                     }
 
-                    LaunchedEffect(isPlaying, currentTime) {
-                        if (isPlaying && currentTime < 2.0) {
+                    LaunchedEffect(isPlaying) {
+                        if (isPlaying) {
                             startAudioForegroundService()
                         }
+                    }
+
+                    LaunchedEffect(isPlaying, currentTime) {
                         updatePlaybackState(isPlaying, currentTime)
                     }
 
@@ -1673,11 +1677,11 @@ fun YouTubeHiddenPlayer(
     var wvInstance by remember { mutableStateOf<WebView?>(null) }
 
     // Synchronize play state Flow triggers to execute WebView JS commands
-    LaunchedEffect(videoId) {
+    LaunchedEffect(videoId, wvInstance) {
         wvInstance?.evaluateJavascript("loadVideo('$videoId');", null)
     }
 
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, wvInstance) {
         if (isPlaying) {
             wvInstance?.evaluateJavascript("playVideo();", null)
         } else {
@@ -1685,7 +1689,7 @@ fun YouTubeHiddenPlayer(
         }
     }
 
-    LaunchedEffect(volume) {
+    LaunchedEffect(volume, wvInstance) {
         wvInstance?.evaluateJavascript("setVolume(${volume.toInt()});", null)
     }
 
@@ -1702,7 +1706,6 @@ fun YouTubeHiddenPlayer(
                     javaScriptEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     domStorageEnabled = true
-                    userAgentString = "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Mobile Safari/537.36"
                 }
                 
                 webViewClient = object : WebViewClient() {
@@ -1757,25 +1760,9 @@ fun YouTubeHiddenPlayer(
                                         configurable: true,
                                         writable: true
                                     });
-                                    if (navigator.permissions && navigator.permissions.query) {
-                                        var originalQuery = navigator.permissions.query;
-                                        navigator.permissions.query = function(descriptor) {
-                                            if (descriptor && (descriptor.name === 'clipboard-read' || descriptor.name === 'clipboard-write')) {
-                                                return Promise.resolve({ state: 'denied', onchange: null });
-                                            }
-                                            return originalQuery.apply(this, arguments);
-                                        };
-                                    }
-                                } catch (e) {
-                                    console.error("Failed to mock clipboard:", e);
-                                }
+                                } catch (e) { }
                             })();
-                        </script>
-                        <script src="https://www.youtube.com/iframe_api"></script>
-                    </head>
-                    <body style="margin:0; padding:0; background:black;">
-                        <div id="player" style="position:fixed; top:0; left:0; width:100%; height:100%;"></div>
-                        <script>
+                            
                             var player;
                             var progressInterval;
 
@@ -1796,7 +1783,8 @@ fun YouTubeHiddenPlayer(
                                     },
                                     events: {
                                         'onReady': onPlayerReady,
-                                        'onStateChange': onPlayerStateChange
+                                        'onStateChange': onPlayerStateChange,
+                                        'onError': onPlayerError
                                     }
                                 });
                             }
@@ -1808,14 +1796,20 @@ fun YouTubeHiddenPlayer(
                                 player.playVideo();
                             }
 
+                            function onPlayerError(event) {
+                                AndroidInterface.onStateChanged(-1);
+                            }
+
                             function onPlayerStateChange(event) {
                                 AndroidInterface.onStateChanged(event.data);
-                                if (player && typeof player.getVideoData === 'function') {
-                                    var data = player.getVideoData();
-                                    if (data && data.title) {
-                                        AndroidInterface.onTitleAndAuthor(data.title, data.author || "");
+                                try {
+                                    if (player && typeof player.getVideoData === 'function') {
+                                        var data = player.getVideoData();
+                                        if (data && data.title) {
+                                            AndroidInterface.onTitleAndAuthor(data.title, data.author || "");
+                                        }
                                     }
-                                }
+                                } catch (e) {}
                             }
 
                             function startProgressLoop() {
@@ -1859,6 +1853,10 @@ fun YouTubeHiddenPlayer(
                                 }
                             }
                         </script>
+                        <script src="https://www.youtube.com/iframe_api"></script>
+                    </head>
+                    <body style="margin:0; padding:0; background:black;">
+                        <div id="player" style="position:fixed; top:0; left:0; width:100%; height:100%;"></div>
                     </body>
                     </html>
                 """.trimIndent()
@@ -1869,7 +1867,8 @@ fun YouTubeHiddenPlayer(
             }
         },
         modifier = Modifier
-            .fillMaxSize()
-            .alpha(0.01f) // Near invisible but mathematically non-zero for Chromium heuristics
+            .size(100.dp)
+            .alpha(0.01f) // Near invisible but non-zero
+            .offset(y = (-200).dp) // Move offscreen or behind status bar
     )
 }
